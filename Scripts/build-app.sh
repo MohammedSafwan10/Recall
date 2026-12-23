@@ -7,18 +7,20 @@ SHORT_VERSION="${RECALL_VERSION:-1.2.0}"
 BUILD_NUMBER="${RECALL_BUILD:-3}"
 
 cd "$ROOT"
-swift build -c release
+swift build -c release --arch arm64
 
-BIN_PATH="$(swift build -c release --show-bin-path)/Recall"
+BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)/Recall"
 SPARKLE_FW="$ROOT/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+
+if [ ! -d "$SPARKLE_FW" ]; then
+    echo "ERROR: Sparkle.framework not found at $SPARKLE_FW"
+    exit 1
+fi
 
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$APP_DIR/Contents/Frameworks"
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/Recall"
-
-if [ -d "$SPARKLE_FW" ]; then
-    ditto "$SPARKLE_FW" "$APP_DIR/Contents/Frameworks/Sparkle.framework"
-fi
+ditto --norsrc "$SPARKLE_FW" "$APP_DIR/Contents/Frameworks/Sparkle.framework"
 
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
     cp "$ROOT/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
@@ -81,6 +83,7 @@ if [ "$SIGN_ID" != "-" ]; then
 fi
 
 echo "Signing with: $SIGN_ID"
+xattr -cr "$APP_DIR"
 
 # Sign Sparkle nested components inside-out for Hardened Runtime & Apple Notarization
 FW="$APP_DIR/Contents/Frameworks/Sparkle.framework"

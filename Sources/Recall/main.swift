@@ -4,7 +4,7 @@ import ServiceManagement
 import Sparkle
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegate {
     private var statusItem: NSStatusItem!
     private var store: ClipStore!
     private var monitor: ClipboardMonitor!
@@ -12,11 +12,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panelController: PanelController!
     private var hotKey: GlobalHotKey!
     private var updaterController: SPUStandardUpdaterController!
+    private var pendingUpdateVersion: String?
+
+    nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(
+        _ update: SUAppcastItem,
+        andInImmediateFocus immediateFocus: Bool
+    ) -> Bool {
+        false
+    }
+
+    nonisolated func standardUserDriverWillHandleShowingUpdate(
+        _ handleShowingUpdate: Bool,
+        forUpdate update: SUAppcastItem,
+        state: SPUUserUpdateState
+    ) {
+        let ver = update.displayVersionString
+        DispatchQueue.main.async { [weak self] in
+            self?.pendingUpdateVersion = ver
+        }
+    }
+
+    nonisolated func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
+        DispatchQueue.main.async { [weak self] in
+            self?.pendingUpdateVersion = nil
+        }
+    }
+
+    nonisolated func standardUserDriverWillFinishUpdateSession() {
+        DispatchQueue.main.async { [weak self] in
+            self?.pendingUpdateVersion = nil
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let bundleID = Bundle.main.bundleIdentifier {
             let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-                .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+                .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated }
             if !others.isEmpty {
                 NSApp.terminate(nil)
                 return
@@ -50,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updaterController = SPUStandardUpdaterController(
             startingUpdater: true,
             updaterDelegate: nil,
-            userDriverDelegate: nil
+            userDriverDelegate: self
         )
 
         setupMenuBar()
@@ -98,6 +131,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleLaunchAtLogin() {
+        if SMAppService.mainApp.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+            return
+        }
         do {
             if SMAppService.mainApp.status == .enabled {
                 try SMAppService.mainApp.unregister()
@@ -172,9 +209,11 @@ extension AppDelegate: NSMenuDelegate {
             menu.addItem(folderPerm)
         }
 
-        let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        let loginStatus = SMAppService.mainApp.status
+        let loginTitle = loginStatus == .requiresApproval ? "Launch at Login (Approve in Settings…)" : "Launch at Login"
+        let loginItem = NSMenuItem(title: loginTitle, action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         loginItem.target = self
-        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        loginItem.state = loginStatus == .enabled ? .on : .off
         menu.addItem(loginItem)
 
         // History Limits submenu
@@ -233,8 +272,10 @@ extension AppDelegate: NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        let updateTitle = pendingUpdateVersion.map { "Update Available (v\($0))…" } ?? "Check for Updates…"
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(checkForUpdates), keyEquivalent: "")
         updateItem.target = self
+        updateItem.isEnabled = updaterController.updater.canCheckForUpdates || pendingUpdateVersion != nil
         menu.addItem(updateItem)
 
         let quitItem = NSMenuItem(title: "Quit Recall", action: #selector(quitApp), keyEquivalent: "q")
