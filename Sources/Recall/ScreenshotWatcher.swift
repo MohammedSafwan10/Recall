@@ -36,6 +36,36 @@ final class ScreenshotWatcher {
         }
     }
 
+    static var isInstantScreenshotsEnabled: Bool {
+        let domain = "com.apple.screencapture" as CFString
+        CFPreferencesAppSynchronize(domain)
+        guard let showThumbnail = CFPreferencesCopyAppValue("show-thumbnail" as CFString, domain) as? Bool else {
+            return false
+        }
+        return !showThumbnail
+    }
+
+    static func setInstantScreenshotsEnabled(_ enabled: Bool) {
+        let domain = "com.apple.screencapture" as CFString
+        let showThumbnail: CFBoolean = enabled ? kCFBooleanFalse : kCFBooleanTrue
+        CFPreferencesSetAppValue("show-thumbnail" as CFString, showThumbnail, domain)
+        CFPreferencesAppSynchronize(domain)
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+            task.arguments = ["SystemUIServer"]
+            task.standardOutput = FileHandle.nullDevice
+            task.standardError = FileHandle.nullDevice
+            do {
+                try task.run()
+                task.waitUntilExit()
+            } catch {
+                NSLog("Recall: Failed to restart SystemUIServer: %@", error.localizedDescription)
+            }
+        }
+    }
+
     init(store: ClipStore, monitor: ClipboardMonitor) {
         self.store = store
         self.monitor = monitor

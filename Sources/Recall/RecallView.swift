@@ -35,11 +35,15 @@ final class RecallViewModel: ObservableObject {
     @Published var hasAutoPaste: Bool = PasteEngine.hasAccessibilityPermission
     @Published var focusToken: UUID = UUID()
     @Published var isPanelOpen: Bool = false
+    @Published var statusToast: String?
+    @Published var isExtractingText: Bool = false
 
     private var isPreparing = false
+    private var toastClearWorkItem: DispatchWorkItem?
     private let store: ClipStore
     var onPaste: ((ClipItem) -> Void)?
     var onDismiss: (() -> Void)?
+    var onExtractText: ((ClipItem) -> Void)?
 
     init(store: ClipStore) {
         self.store = store
@@ -51,6 +55,7 @@ final class RecallViewModel: ObservableObject {
         query = ""
         filter = .all
         previewItem = nil
+        clearToast()
         isPreparing = false
         hasAutoPaste = PasteEngine.hasAccessibilityPermission
         reload()
@@ -62,6 +67,40 @@ final class RecallViewModel: ObservableObject {
     func prepareForHide() {
         previewItem = nil
         isPanelOpen = false
+        clearToast()
+    }
+
+    func showToast(_ message: String, autoDismiss: Bool = true) {
+        toastClearWorkItem?.cancel()
+        toastClearWorkItem = nil
+        statusToast = message
+        guard autoDismiss else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.statusToast = nil
+            self?.toastClearWorkItem = nil
+        }
+        toastClearWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2, execute: work)
+    }
+
+    func clearToast() {
+        toastClearWorkItem?.cancel()
+        toastClearWorkItem = nil
+        statusToast = nil
+    }
+
+    @discardableResult
+    func extractTextSelected() -> Bool {
+        if let preview = previewItem {
+            guard preview.kind == .image else { return false }
+            onExtractText?(preview)
+            return true
+        }
+        guard items.indices.contains(selectedIndex), items[selectedIndex].kind == .image else {
+            return false
+        }
+        onExtractText?(items[selectedIndex])
+        return true
     }
 
     func togglePreviewSelected() {
@@ -195,7 +234,28 @@ struct RecallView: View {
                     }
                 }
             }
+
+            if let toast = model.statusToast {
+                VStack {
+                    Spacer()
+                    Text(toast)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+                        )
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+                        .padding(.bottom, model.hasAutoPaste ? 12 : 34)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
         }
+        .animation(.easeOut(duration: 0.16), value: model.statusToast)
         .frame(width: 356, height: 430)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
@@ -297,12 +357,14 @@ struct RecallView: View {
                                     index: index,
                                     isSelected: index == model.selectedIndex,
                                     isHovered: hoveredID == item.id,
+                                    isExtractingText: model.isExtractingText,
                                     onSelect: {
                                         model.selectedIndex = index
                                         model.pasteAt(index)
                                     },
                                     onTogglePin: { model.togglePin(item) },
-                                    onDelete: { model.delete(item) }
+                                    onDelete: { model.delete(item) },
+                                    onExtractText: item.kind == .image ? { model.onExtractText?(item) } : nil
                                 )
                                 .id(item.id)
                                 .onHover { inside in
@@ -357,16 +419,30 @@ struct RecallView: View {
 
                 Spacer()
 
-                if !item.sourceApp.isEmpty {
-                    Text(item.sourceApp)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                }
                 if item.kind == .image {
-                    Text("\(String(item.imageWidth))×\(String(item.imageHeight)) · \(item.formattedSize)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+                    Button {
+                        model.onExtractText?(item)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "text.viewfinder")
+                                .font(.system(size: 10.5))
+                            Text(model.isExtractingText ? "Scanning…" : "Copy Text")
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isExtractingText)
+                    .help("Extract text from image (T or ⌘T)")
                 } else {
+                    if !item.sourceApp.isEmpty {
+                        Text(item.sourceApp)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                    }
                     Text("\(item.textContent?.count ?? 0) chars")
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
@@ -392,13 +468,19 @@ struct RecallView: View {
 
             ScrollView {
                 if item.kind == .image {
-                    if let path = item.imagePath, let nsImage = NSImage(contentsOfFile: path) {
-                        Image(nsImage: nsImage)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(maxWidth: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .padding(12)
+                    if let path = item.imagePath, let nsImage = ImageThumbCache.shared.image(at: path) {
+                        VStack(spacing: 8) {
+                            Image(nsImage: nsImage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: .infinity)
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                            Text([item.sourceApp.isEmpty ? nil : item.sourceApp, "\(String(item.imageWidth))×\(String(item.imageHeight))", item.formattedSize].compactMap { $0 }.joined(separator: " · "))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(12)
                     } else {
                         Text("Image file not available")
                             .font(.system(size: 12))
@@ -445,9 +527,11 @@ private struct ClipRowView: View {
     let index: Int
     let isSelected: Bool
     let isHovered: Bool
+    let isExtractingText: Bool
     let onSelect: () -> Void
     let onTogglePin: () -> Void
     let onDelete: () -> Void
+    let onExtractText: (() -> Void)?
 
     var body: some View {
         Group {
@@ -581,6 +665,20 @@ private struct ClipRowView: View {
 
     private var actionButtons: some View {
         HStack(spacing: 2) {
+            if let onExtractText {
+                Button(action: onExtractText) {
+                    Image(systemName: "text.viewfinder")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .opacity(isExtractingText ? 0.4 : 1)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isExtractingText)
+                .help("Copy Text (⌘T)")
+            }
+
             Button(action: onTogglePin) {
                 Image(systemName: item.isPinned ? "pin.fill" : "pin")
                     .font(.system(size: 11))

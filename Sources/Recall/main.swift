@@ -130,6 +130,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverD
         }
     }
 
+    @objc private func toggleInstantScreenshots() {
+        let next = !ScreenshotWatcher.isInstantScreenshotsEnabled
+        ScreenshotWatcher.setInstantScreenshotsEnabled(next)
+    }
+
     @objc private func toggleLaunchAtLogin() {
         if SMAppService.mainApp.status == .requiresApproval {
             SMAppService.openSystemSettingsLoginItems()
@@ -202,6 +207,11 @@ extension AppDelegate: NSMenuDelegate {
         screenshotItem.target = self
         screenshotItem.state = ScreenshotWatcher.isEnabled ? .on : .off
         menu.addItem(screenshotItem)
+
+        let instantItem = NSMenuItem(title: "Instant Screenshots (Skip 5s Preview)", action: #selector(toggleInstantScreenshots), keyEquivalent: "")
+        instantItem.target = self
+        instantItem.state = ScreenshotWatcher.isInstantScreenshotsEnabled ? .on : .off
+        menu.addItem(instantItem)
 
         if ScreenshotWatcher.isEnabled && screenshotWatcher.needsFolderPermission {
             let folderPerm = NSMenuItem(title: "Grant Folder Access for Screenshots…", action: #selector(openFilesAndFoldersSettings), keyEquivalent: "")

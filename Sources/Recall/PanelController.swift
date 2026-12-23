@@ -17,6 +17,7 @@ final class PanelController {
     private var localKeyMonitor: Any?
     private var globalClickMonitor: Any?
     private var resignObserver: NSObjectProtocol?
+    private var activeOCRToken: UUID?
 
     var isVisible: Bool { panel.isVisible }
 
@@ -61,6 +62,9 @@ final class PanelController {
         viewModel.onDismiss = { [weak self] in
             self?.hide()
         }
+        viewModel.onExtractText = { [weak self] item in
+            self?.extractText(from: item)
+        }
 
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification,
@@ -102,6 +106,8 @@ final class PanelController {
 
     func hide() {
         removeMonitors()
+        activeOCRToken = nil
+        viewModel.isExtractingText = false
         viewModel.prepareForHide()
         panel.orderOut(nil)
     }
@@ -114,6 +120,48 @@ final class PanelController {
 
     func clearUnpinned(kind: ClipKind? = nil) {
         viewModel.clearUnpinned(kind: kind)
+    }
+
+    private func extractText(from item: ClipItem) {
+        guard !viewModel.isExtractingText,
+              item.kind == .image,
+              let path = item.imagePath else { return }
+
+        let token = UUID()
+        activeOCRToken = token
+        viewModel.isExtractingText = true
+        viewModel.showToast("Scanning text…", autoDismiss: false)
+
+        TextRecognizer.recognizeText(at: path) { [weak self] result in
+            guard let self, self.activeOCRToken == token else { return }
+            self.activeOCRToken = nil
+            self.viewModel.isExtractingText = false
+
+            switch result {
+            case .success(let text):
+                guard !text.isEmpty else {
+                    self.viewModel.showToast("No text found")
+                    return
+                }
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setString(text, forType: .string)
+                self.monitor.suppressNextWrite()
+
+                let lineCount = text.components(separatedBy: .newlines).filter { !$0.isEmpty }.count
+                let summary = lineCount == 1 ? "Copied 1 line" : "Copied \(lineCount) lines"
+                self.viewModel.showToast(summary)
+
+                self.store.saveTextAsync(text, sourceApp: "OCR") { [weak self] in
+                    DispatchQueue.main.async {
+                        self?.reloadIfVisible()
+                    }
+                }
+            case .failure(let error):
+                NSLog("Recall: OCR failed: %@", error.localizedDescription)
+                self.viewModel.showToast("Could not read text")
+            }
+        }
     }
 
     private func installMonitors() {
@@ -185,6 +233,11 @@ final class PanelController {
         case kVK_ANSI_P where flags == .command:
             viewModel.togglePinSelected()
             return true
+        case kVK_ANSI_T where flags == .command:
+            viewModel.extractTextSelected()
+            return true
+        case kVK_ANSI_T where flags.isEmpty && viewModel.previewItem?.kind == .image:
+            return viewModel.extractTextSelected()
         case kVK_Delete where flags == .command:
             // Only delete a clip when not actively clearing text in the search field
             if viewModel.query.isEmpty {
