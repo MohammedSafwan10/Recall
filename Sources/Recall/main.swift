@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ServiceManagement
+import Sparkle
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -10,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenshotWatcher: ScreenshotWatcher!
     private var panelController: PanelController!
     private var hotKey: GlobalHotKey!
+    private var updaterController: SPUStandardUpdaterController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let bundleID = Bundle.main.bundleIdentifier {
@@ -44,6 +46,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKey = GlobalHotKey { [weak self] in
             self?.panelController.toggle()
         }
+
+        updaterController = SPUStandardUpdaterController(
+            startingUpdater: true,
+            updaterDelegate: nil,
+            userDriverDelegate: nil
+        )
 
         setupMenuBar()
     }
@@ -123,6 +131,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func setImageLimit(_ sender: NSMenuItem) {
         store.maxUnpinnedImages = sender.tag
+    }
+
+    @objc private func checkForUpdates() {
+        NSApp.activate(ignoringOtherApps: true)
+        updaterController.checkForUpdates(nil)
     }
 
     @objc private func quitApp() {
@@ -220,6 +233,10 @@ extension AppDelegate: NSMenuDelegate {
 
         menu.addItem(.separator())
 
+        let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        updateItem.target = self
+        menu.addItem(updateItem)
+
         let quitItem = NSMenuItem(title: "Quit Recall", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
@@ -230,5 +247,7 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
-    app.run()
+    withExtendedLifetime(delegate) {
+        app.run()
+    }
 }

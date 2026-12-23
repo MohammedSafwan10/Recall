@@ -1,32 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-v1.0.1}"
+VERSION="${1:-v1.2.0}"
+SHORT_VERSION="${VERSION#v}"
+BUILD_NUMBER="${2:-3}"
 PROFILE="${NOTARY_PROFILE:-recall-notary}"
 ASC_KEY_PATH="${ASC_KEY_PATH:-}"
 ASC_KEY_ID="${ASC_KEY_ID:-}"
 ASC_ISSUER_ID="${ASC_ISSUER_ID:-}"
+SPARKLE_ACCOUNT="${SPARKLE_ACCOUNT:-recall}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="$ROOT/Recall.app"
 STAGE_DIR="/tmp/recall-dmg-stage"
 DMG_PATH="/tmp/Recall-arm64.dmg"
+SIGN_UPDATE="$ROOT/.build/artifacts/sparkle/Sparkle/bin/sign_update"
+APPCAST_OUT="${APPCAST_OUT:-$ROOT/../recall-web/public/appcast.xml}"
 
-DEV_ID="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
+DEV_ID="$({ security find-identity -v -p codesigning 2>/dev/null || true; } | awk -F'"' '/Developer ID Application:/{print $2; exit}')"
 if [ -z "$DEV_ID" ]; then
     echo "ERROR: No 'Developer ID Application' certificate found in Keychain."
     echo "Open Xcode -> Settings -> Accounts -> Manage Certificates -> '+' -> Developer ID Application."
     exit 1
 fi
 
-echo "1) Building Recall.app..."
+echo "1) Building & signing Recall.app v${SHORT_VERSION} (build ${BUILD_NUMBER}) with Hardened Runtime..."
 cd "$ROOT"
-CODESIGN_IDENTITY="$DEV_ID" ./Scripts/build-app.sh
-
-echo "2) Signing Recall.app with Hardened Runtime ($DEV_ID)..."
-codesign --force --deep --options runtime --timestamp --sign "$DEV_ID" "$APP_DIR"
+RECALL_VERSION="$SHORT_VERSION" RECALL_BUILD="$BUILD_NUMBER" CODESIGN_IDENTITY="$DEV_ID" ./Scripts/build-app.sh
 codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 
-echo "3) Packaging Recall-arm64.dmg..."
+echo "2) Packaging Recall-arm64.dmg..."
 rm -rf "$STAGE_DIR" "$DMG_PATH"
 mkdir -p "$STAGE_DIR"
 cp -R "$APP_DIR" "$STAGE_DIR/Recall.app"
@@ -34,7 +36,7 @@ ln -s /Applications "$STAGE_DIR/Applications"
 hdiutil create -volname "Recall" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH"
 codesign --force --timestamp --sign "$DEV_ID" "$DMG_PATH"
 
-echo "4) Submitting to Apple Notary Service..."
+echo "3) Submitting to Apple Notary Service..."
 if [ -n "$ASC_KEY_PATH" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ]; then
     xcrun notarytool submit "$DMG_PATH" \
       --key "$ASC_KEY_PATH" \
@@ -45,15 +47,51 @@ else
     xcrun notarytool submit "$DMG_PATH" --keychain-profile "$PROFILE" --wait
 fi
 
-echo "5) Stapling notarization ticket..."
+echo "4) Stapling notarization ticket..."
 xcrun stapler staple "$DMG_PATH"
 xcrun stapler validate "$DMG_PATH"
+
+echo "5) Generating Sparkle EdDSA signature & appcast.xml..."
+if [ -x "$SIGN_UPDATE" ]; then
+    SIGN_OUT="$("$SIGN_UPDATE" --account "$SPARKLE_ACCOUNT" "$DMG_PATH")"
+    echo "Sparkle sign_update: $SIGN_OUT"
+    ED_SIG="$(echo "$SIGN_OUT" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')"
+    LENGTH="$(echo "$SIGN_OUT" | sed -n 's/.*length="\([^"]*\)".*/\1/p')"
+    PUB_DATE="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
+    if [ -n "$ED_SIG" ] && [ -n "$LENGTH" ] && [ -d "$(dirname "$APPCAST_OUT")" ]; then
+        cat > "$APPCAST_OUT" <<EOF
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Recall Updates</title>
+    <link>https://recall.nexdark.com</link>
+    <description>Updates for Recall for macOS</description>
+    <language>en</language>
+    <item>
+      <title>Recall ${SHORT_VERSION}</title>
+      <pubDate>${PUB_DATE}</pubDate>
+      <sparkle:version>${BUILD_NUMBER}</sparkle:version>
+      <sparkle:shortVersionString>${SHORT_VERSION}</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://github.com/MohammedSafwan10/Recall/releases/download/${VERSION}/Recall-arm64.dmg"
+        sparkle:edSignature="${ED_SIG}"
+        length="${LENGTH}"
+        type="application/octet-stream"
+      />
+    </item>
+  </channel>
+</rss>
+EOF
+        echo "Updated appcast: $APPCAST_OUT"
+    fi
+fi
 
 echo "6) Publishing GitHub Release $VERSION..."
 gh release create "$VERSION" "$DMG_PATH" \
   --repo MohammedSafwan10/Recall \
   --title "Recall $VERSION" \
-  --notes "Apple-signed and notarized release of Recall for macOS 14+ (Apple Silicon). Zero Gatekeeper warnings.
+  --notes "Apple-signed, notarized release of Recall for macOS 14+ (Apple Silicon) with Sparkle automatic in-app updates and Auto-Copy Screenshots.
 
 ### Install
 1. Download \`Recall-arm64.dmg\`, open it, and drag **Recall** to **Applications**.
