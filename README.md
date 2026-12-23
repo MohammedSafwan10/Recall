@@ -22,6 +22,7 @@ Recall brings a Windows `Win + V` style floating clipboard popup to macOS, built
 ### Features
 
 - **Instant `Option + V` popup** anywhere on screen, including over full-screen apps, snapped to your cursor or text caret and draggable by the top bar.
+- **Auto-Copy Screenshots** watches your macOS screenshots folder so normal `Cmd + Shift + 3` and `Cmd + Shift + 4` screenshots automatically copy to your clipboard and appear in Recall (toggleable in the menu bar).
 - **Text and images** with automatic categories (`All`, `Pinned`, `Images`, `Links`, `Code`), Retina image thumbnails, and live color swatches for hex codes.
 - **Full preview** on `Space` (or `Option + Space` while searching) for full-resolution images and long text or code snippets.
 - **Multi-word search** powered by SQLite WAL mode with SHA-256 deduplication and background processing so the UI stays responsive.

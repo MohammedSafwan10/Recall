@@ -36,13 +36,19 @@ cat > "$APP_DIR/Contents/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Recall watches your Screenshots folder so new macOS screenshots are automatically copied to your clipboard.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Recall watches your Screenshots folder if you save screenshots in Documents.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Recall watches your Screenshots folder if you save screenshots in Downloads.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
 </dict>

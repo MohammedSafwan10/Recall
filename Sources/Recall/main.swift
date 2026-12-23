@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var store: ClipStore!
     private var monitor: ClipboardMonitor!
+    private var screenshotWatcher: ScreenshotWatcher!
     private var panelController: PanelController!
     private var hotKey: GlobalHotKey!
 
@@ -23,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         store = ClipStore()
         monitor = ClipboardMonitor(store: store)
+        screenshotWatcher = ScreenshotWatcher(store: store, monitor: monitor)
         panelController = PanelController(store: store, monitor: monitor)
 
         monitor.onChange = { [weak self] in
@@ -32,6 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         monitor.start()
 
+        screenshotWatcher.onCapture = { [weak self] in
+            DispatchQueue.main.async {
+                self?.panelController.reloadIfVisible()
+            }
+        }
+        screenshotWatcher.start()
+
         hotKey = GlobalHotKey { [weak self] in
             self?.panelController.toggle()
         }
@@ -40,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        screenshotWatcher?.stop()
         monitor?.stop()
     }
 
@@ -61,6 +71,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func requestAutoPaste() {
         PasteEngine.requestAccessibilityPermission()
+    }
+
+    @objc private func openFilesAndFoldersSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func toggleAutoCopyScreenshots() {
+        let next = !ScreenshotWatcher.isEnabled
+        ScreenshotWatcher.isEnabled = next
+        if next {
+            screenshotWatcher.start()
+        } else {
+            screenshotWatcher.stop()
+        }
     }
 
     @objc private func toggleLaunchAtLogin() {
@@ -119,6 +145,19 @@ extension AppDelegate: NSMenuDelegate {
         }
 
         menu.addItem(.separator())
+
+        screenshotWatcher.refreshIfNeeded()
+
+        let screenshotItem = NSMenuItem(title: "Auto-Copy Screenshots", action: #selector(toggleAutoCopyScreenshots), keyEquivalent: "")
+        screenshotItem.target = self
+        screenshotItem.state = ScreenshotWatcher.isEnabled ? .on : .off
+        menu.addItem(screenshotItem)
+
+        if ScreenshotWatcher.isEnabled && screenshotWatcher.needsFolderPermission {
+            let folderPerm = NSMenuItem(title: "Grant Folder Access for Screenshots…", action: #selector(openFilesAndFoldersSettings), keyEquivalent: "")
+            folderPerm.target = self
+            menu.addItem(folderPerm)
+        }
 
         let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         loginItem.target = self
