@@ -3,6 +3,9 @@ set -euo pipefail
 
 VERSION="${1:-v1.0.1}"
 PROFILE="${NOTARY_PROFILE:-recall-notary}"
+ASC_KEY_PATH="${ASC_KEY_PATH:-}"
+ASC_KEY_ID="${ASC_KEY_ID:-}"
+ASC_ISSUER_ID="${ASC_ISSUER_ID:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_DIR="$ROOT/Recall.app"
 STAGE_DIR="/tmp/recall-dmg-stage"
@@ -31,8 +34,16 @@ ln -s /Applications "$STAGE_DIR/Applications"
 hdiutil create -volname "Recall" -srcfolder "$STAGE_DIR" -ov -format UDZO "$DMG_PATH"
 codesign --force --timestamp --sign "$DEV_ID" "$DMG_PATH"
 
-echo "4) Submitting to Apple Notary Service (profile: $PROFILE)..."
-xcrun notarytool submit "$DMG_PATH" --keychain-profile "$PROFILE" --wait
+echo "4) Submitting to Apple Notary Service..."
+if [ -n "$ASC_KEY_PATH" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ]; then
+    xcrun notarytool submit "$DMG_PATH" \
+      --key "$ASC_KEY_PATH" \
+      --key-id "$ASC_KEY_ID" \
+      --issuer "$ASC_ISSUER_ID" \
+      --wait
+else
+    xcrun notarytool submit "$DMG_PATH" --keychain-profile "$PROFILE" --wait
+fi
 
 echo "5) Stapling notarization ticket..."
 xcrun stapler staple "$DMG_PATH"
