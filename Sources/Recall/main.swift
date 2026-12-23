@@ -1,0 +1,195 @@
+import AppKit
+import Foundation
+import ServiceManagement
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem!
+    private var store: ClipStore!
+    private var monitor: ClipboardMonitor!
+    private var panelController: PanelController!
+    private var hotKey: GlobalHotKey!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if let bundleID = Bundle.main.bundleIdentifier {
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+            if !others.isEmpty {
+                NSApp.terminate(nil)
+                return
+            }
+        }
+        NSApp.setActivationPolicy(.accessory)
+
+        store = ClipStore()
+        monitor = ClipboardMonitor(store: store)
+        panelController = PanelController(store: store, monitor: monitor)
+
+        monitor.onChange = { [weak self] in
+            DispatchQueue.main.async {
+                self?.panelController.reloadIfVisible()
+            }
+        }
+        monitor.start()
+
+        hotKey = GlobalHotKey { [weak self] in
+            self?.panelController.toggle()
+        }
+
+        setupMenuBar()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        monitor?.stop()
+    }
+
+    private func setupMenuBar() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = statusItem.button {
+            button.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "Recall")
+            button.image?.isTemplate = true
+        }
+
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+    }
+
+    @objc private func openRecall() {
+        panelController.show()
+    }
+
+    @objc private func requestAutoPaste() {
+        PasteEngine.requestAccessibilityPermission()
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+        } catch {
+            NSLog("Recall: Launch at Login toggle failed: %@", error.localizedDescription)
+        }
+    }
+
+    @objc private func clearUnpinnedAll() {
+        panelController.clearUnpinned(kind: nil)
+    }
+
+    @objc private func clearUnpinnedImages() {
+        panelController.clearUnpinned(kind: .image)
+    }
+
+    @objc private func clearUnpinnedLinks() {
+        panelController.clearUnpinned(kind: .link)
+    }
+
+    @objc private func clearUnpinnedCode() {
+        panelController.clearUnpinned(kind: .code)
+    }
+
+    @objc private func setTextLimit(_ sender: NSMenuItem) {
+        store.maxUnpinnedText = sender.tag
+    }
+
+    @objc private func setImageLimit(_ sender: NSMenuItem) {
+        store.maxUnpinnedImages = sender.tag
+    }
+
+    @objc private func quitApp() {
+        NSApp.terminate(nil)
+    }
+}
+
+extension AppDelegate: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+
+        let openItem = NSMenuItem(title: "Open Recall (⌥V)", action: #selector(openRecall), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+
+        if !PasteEngine.hasAccessibilityPermission {
+            let permItem = NSMenuItem(title: "Allow Auto-Paste (Accessibility)…", action: #selector(requestAutoPaste), keyEquivalent: "")
+            permItem.target = self
+            menu.addItem(permItem)
+        }
+
+        menu.addItem(.separator())
+
+        let loginItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+        loginItem.target = self
+        loginItem.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(loginItem)
+
+        // History Limits submenu
+        let limitsItem = NSMenuItem(title: "History Limits", action: nil, keyEquivalent: "")
+        let limitsMenu = NSMenu()
+
+        let textHeader = NSMenuItem(title: "Text Items (Unpinned)", action: nil, keyEquivalent: "")
+        textHeader.isEnabled = false
+        limitsMenu.addItem(textHeader)
+        for cap in [500, 2000, 5000, 10000] {
+            let item = NSMenuItem(title: "\(cap)", action: #selector(setTextLimit(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = cap
+            item.state = store.maxUnpinnedText == cap ? .on : .off
+            limitsMenu.addItem(item)
+        }
+
+        limitsMenu.addItem(.separator())
+
+        let imgHeader = NSMenuItem(title: "Images (Unpinned)", action: nil, keyEquivalent: "")
+        imgHeader.isEnabled = false
+        limitsMenu.addItem(imgHeader)
+        for cap in [25, 50, 100, 250] {
+            let item = NSMenuItem(title: "\(cap)", action: #selector(setImageLimit(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = cap
+            item.state = store.maxUnpinnedImages == cap ? .on : .off
+            limitsMenu.addItem(item)
+        }
+
+        limitsItem.submenu = limitsMenu
+        menu.addItem(limitsItem)
+
+        // Clear History submenu (always preserves pinned items)
+        let clearItem = NSMenuItem(title: "Clear History", action: nil, keyEquivalent: "")
+        let clearMenu = NSMenu()
+
+        let clearAll = NSMenuItem(title: "All Unpinned", action: #selector(clearUnpinnedAll), keyEquivalent: "")
+        clearAll.target = self
+        clearMenu.addItem(clearAll)
+
+        let clearImgs = NSMenuItem(title: "Unpinned Images", action: #selector(clearUnpinnedImages), keyEquivalent: "")
+        clearImgs.target = self
+        clearMenu.addItem(clearImgs)
+
+        let clearLinks = NSMenuItem(title: "Unpinned Links", action: #selector(clearUnpinnedLinks), keyEquivalent: "")
+        clearLinks.target = self
+        clearMenu.addItem(clearLinks)
+
+        let clearCode = NSMenuItem(title: "Unpinned Code", action: #selector(clearUnpinnedCode), keyEquivalent: "")
+        clearCode.target = self
+        clearMenu.addItem(clearCode)
+
+        clearItem.submenu = clearMenu
+        menu.addItem(clearItem)
+
+        menu.addItem(.separator())
+
+        let quitItem = NSMenuItem(title: "Quit Recall", action: #selector(quitApp), keyEquivalent: "q")
+        quitItem.target = self
+        menu.addItem(quitItem)
+    }
+}
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = AppDelegate()
+    app.delegate = delegate
+    app.run()
+}

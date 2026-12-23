@@ -1,0 +1,7 @@
+.DS_Store
+.build/
+.swiftpm/
+Recall.app/
+*.xcodeproj
+*.xcworkspace
+xcuserdata/
